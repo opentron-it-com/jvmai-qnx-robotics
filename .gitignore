@@ -1,0 +1,12 @@
+**/target/
+**/build/
+*.o
+*.so
+*.a
+qnx-worker/qnx_worker
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.vscode/
