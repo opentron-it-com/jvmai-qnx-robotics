@@ -2,7 +2,7 @@
 
 OpenTron provides non-real-time, high-level supervision for a simulated single-axis robot. A small native QNX 8.0 worker owns the 1 kHz control loop, watchdog, and local safety checks. The Java supervisor can request bounded setpoints and report telemetry; it is never part of the QNX control loop.
 
-> **Safety and verification status:** This is a QEMU/demo simulation, not a certified safety controller and not for connection to physical actuators. The worker has been cross-compiled for QNX 8.0 x86_64 with `qcc`. On 2026-12-06, the QNX worker was started and reported its 1 ms control loop and configured thread priorities; the Java bridge connected, and a bounded setpoint reached 800 mm. A 500 ms simulated heartbeat stall did not produce an observed `EMERGENCY_STOP`, so watchdog behavior is not verified. The latest backend check reports the bridge disconnected and only stale cached telemetry. WHPX produced no guest serial output; a TCG retry reached the QNX login prompt but did not restore the worker connection. A short diagnostic screencast records the disconnected API state; it is not evidence of a successful end-to-end demo. SSH deployment and `pidin` scheduler verification remain unverified.
+> **Safety and verification status:** This is a QEMU/demo simulation, not a certified safety controller and not for connection to physical actuators. The worker has been cross-compiled for QNX 8.0 x86_64 with `qcc`. On 2026-12-06, the QNX worker reported its 1 ms control loop and configured thread priorities; the Java bridge connected and completed bounded moves from 700 to 800, 900, 750, and back to 700 mm at 40 mm/s. Current telemetry is 700 mm, `IDLE`, fault 0. WHPX produced no guest serial output; the worker and bridge were subsequently restored under TCG. A 39.68-second screencast records the live waypoint sequence but does not demonstrate watchdog success. SSH login and `pidin` scheduler verification remain unverified.
 
 ## What is in this repository
 
@@ -57,7 +57,7 @@ $serialLog = Join-Path $env:TEMP ("qnx-serial-" + (Get-Date -Format "yyyyMMdd-HH
   -serial "file:$serialLog" -monitor none
 ```
 
-The `-kernel` option loads the QNX IFS directly, as in QNX's QEMU launch configuration. `-cpu max` matches the QNX launcher setting when KVM is unavailable. The serial log is written under `$env:TEMP`; the `9090` forwarding is intended for the Java bridge, while `2222` is for SSH/SCP if enabled. Both host ports are bound to loopback. The QNX worker, Java bridge, and bounded setpoint were verified in an earlier runtime session; the latest headless TCG run reached the QNX login prompt but did not restore the worker connection. SSH login remains unverified. QNX documents `mkqnximage --run` on Ubuntu.
+The `-kernel` option loads the QNX IFS directly, as in QNX's QEMU launch configuration. `-cpu max` matches the QNX launcher setting when KVM is unavailable. The serial log is written under `$env:TEMP`; the `9090` forwarding is intended for the Java bridge, while `2222` is for SSH/SCP if enabled. Both host ports are bound to loopback. The current TCG run has the worker listening on TCP 9090; the Java bridge reconnected and telemetry confirmed the bounded waypoint sequence. SSH login and `pidin` scheduler verification remain unverified. QNX documents `mkqnximage --run` on Ubuntu.
 
 Copy `qnx-worker/qnx_worker` to the QNX 8.0 QEMU target (for example, with SCP if SSH is enabled), start the QNX worker, and inspect its thread scheduler state:
 
@@ -103,7 +103,9 @@ The bridge uses fixed-size, network-byte-order frames with CRC-16/CCITT-FALSE (p
 - 16-byte command: `QNX1`, version, type (`1` heartbeat / `2` setpoint), 32-bit sequence, 16-bit target position (mm), 16-bit max velocity (mm/s), 16-bit CRC over bytes 0–13.
 - 24-byte telemetry: `QNX1`, version, type `0x81`, sequence, position, velocity, state, fault code, temperature in tenths °C, watchdog ticks remaining, CRC over bytes 0–21.
 
-The demo limits position to 0–1000 mm, velocity to 1–100 mm/s, excludes 450–550 mm, and trips a latched emergency stop if the 300 ms heartbeat watchdog expires after the first valid heartbeat or simulated temperature reaches 80 °C. Setpoints are rejected until heartbeat supervision is established. These software checks are demonstration logic, not a substitute for independent hardware safety circuits.
+**Cryptography status:** The broader JVMAI backend includes PQC-related work; its [backend security documentation](java/opentron-java/backend/README.md) describes ML-DSA-65 signing for runtime configuration. That is separate from the robotics bridge: this QNX link is raw TCP with CRC-16/CCITT-FALSE, not a post-quantum-secured channel. CRC detects accidental frame corruption; it does not provide cryptographic authentication, confidentiality, or key exchange. The backend's PQC features do not protect this QNX wire protocol, so claims that the robot link itself is post-quantum secured are not supported.
+
+The demo limits position to 0–1000 mm, velocity to 1–100 mm/s, and excludes 450–550 mm. The worker is configured to latch an emergency stop if the 300 ms heartbeat watchdog expires after the first valid heartbeat or simulated temperature reaches 80 °C; runtime watchdog latching remains unverified as noted above. Setpoints are rejected until heartbeat supervision is established. These software checks are demonstration logic, not a substitute for independent hardware safety circuits.
 
 ## Demo triggers
 
