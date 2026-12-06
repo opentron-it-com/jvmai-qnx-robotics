@@ -2,7 +2,7 @@
 
 OpenTron provides non-real-time, high-level supervision for a simulated single-axis robot. A small native QNX 8.0 worker owns the 1 kHz control loop, watchdog, and local safety checks. The Java supervisor can request bounded setpoints and report telemetry; it is never part of the QNX control loop.
 
-> **Safety and verification status:** This is a QEMU/demo simulation, not a certified safety controller and not for connection to physical actuators. The QNX toolchain and QNX 8.0 image are not included. The worker has not yet been built or run on QNX in this environment; a successful QNX build and demo recording are still required before claiming QNX execution.
+> **Safety and verification status:** This is a QEMU/demo simulation, not a certified safety controller and not for connection to physical actuators. The worker has been cross-compiled for QNX 8.0 x86_64 with `qcc`. On 2026-12-06, the QNX worker was started and reported its 1 ms control loop and configured thread priorities; the Java bridge connected, and a bounded setpoint reached 800 mm. A 500 ms simulated heartbeat stall did not produce an observed `EMERGENCY_STOP`, so watchdog behavior is not verified. The latest backend check reports the bridge disconnected and only stale cached telemetry. WHPX produced no guest serial output; a TCG retry reached the QNX login prompt but did not restore the worker connection. A short diagnostic screencast records the disconnected API state; it is not evidence of a successful end-to-end demo. SSH deployment and `pidin` scheduler verification remain unverified.
 
 ## What is in this repository
 
@@ -27,9 +27,39 @@ For a supported ARM64 QNX toolchain:
 make -C qnx-worker qnx-aarch64
 ```
 
-The x86_64 command uses `qcc -Vgcc_ntox86_64`; the ARM64 command uses `qcc -Vgcc_ntoaarch64le`. Both compile with `-Wall -Wextra -O2`.
+The x86_64 command uses `qcc -Vgcc_ntox86_64`; the ARM64 command uses `qcc -Vgcc_ntoaarch64le`. Both compile with `-Wall -Wextra -O2`, enable the QNX and POSIX interfaces used by the pulse/timer APIs, and link the QNX socket library. Run these commands in a QNX SDP 8.0 environment with `QNX_HOST`, `QNX_TARGET`, and `qcc` configured by the QNX environment setup.
 
-Copy `qnx-worker/qnx_worker` to the QNX 8.0 QEMU target, start the QNX worker, and inspect its thread scheduler state:
+On Windows, call the installed QNX environment batch file and build in the same command session:
+
+```powershell
+& $env:ComSpec /c 'call "C:\path\to\qnx800\qnxsdp-env.bat" && make -C qnx-worker qnx-x86_64'
+```
+
+### QEMU network setup (Windows example)
+
+Install the QNX 8.0 Quick Start Target Image for QEMU through QNX Software Center and run its `unpack_qemu_image.sh` script. The extracted image includes `output\disk-qemu.vmdk` (keep the paired `disk-qemu` flat disk beside it) and `output\ifs.bin`. QNX's [QSTI for QEMU guide](https://www.qnx.com/developers/docs/qnxeverywhere/com.qnx.doc.target_images/topic/qsti_qemu/getting_started.html) launches the image with `-kernel output/ifs.bin`; attaching the VMDK alone enters its bootloader but does not complete this target's startup. The documented `mkqnximage --run` workflow is for Ubuntu hosts. For a manual Windows QEMU attempt, set `$qnxSdp` to your SDP installation:
+
+```powershell
+$qnxSdp = "C:\path\to\qnx800_2"
+$qemu = "$env:ProgramFiles\qemu\qemu-system-x86_64.exe"
+$output = Join-Path $qnxSdp "images\qemu\qemu\output"
+$disk = Join-Path $output "disk-qemu.vmdk"
+$ifs = Join-Path $output "ifs.bin"
+$serialLog = Join-Path $env:TEMP ("qnx-serial-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+& $qemu -m 4G -smp 8 `
+  -cpu max `
+  -drive "file=$disk,if=ide,id=drv0" `
+  -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:9090-:9090" `
+  -device virtio-net-pci,netdev=net0 `
+  -nographic `
+  -kernel $ifs `
+  -vga none -device virtio-vga-gl -display sdl,gl=on `
+  -serial "file:$serialLog" -monitor none
+```
+
+The `-kernel` option loads the QNX IFS directly, as in QNX's QEMU launch configuration. `-cpu max` matches the QNX launcher setting when KVM is unavailable. The serial log is written under `$env:TEMP`; the `9090` forwarding is intended for the Java bridge, while `2222` is for SSH/SCP if enabled. Both host ports are bound to loopback. The QNX worker, Java bridge, and bounded setpoint were verified in an earlier runtime session; the latest headless TCG run reached the QNX login prompt but did not restore the worker connection. SSH login remains unverified. QNX documents `mkqnximage --run` on Ubuntu.
+
+Copy `qnx-worker/qnx_worker` to the QNX 8.0 QEMU target (for example, with SCP if SSH is enabled), start the QNX worker, and inspect its thread scheduler state:
 
 ```sh
 ./qnx_worker
@@ -41,7 +71,7 @@ In another QNX shell:
 pidin -p qnx_worker sched
 ```
 
-`qnx-worker/run_qnx.sh` contains the target-side launch and inspection commands. QEMU image creation and host-to-guest TCP forwarding are platform setup steps and must be configured for the selected QNX image. The worker listens on TCP port `9090`.
+`qnx-worker/run_qnx.sh` contains the target-side launch and inspection commands. The worker listens on TCP port `9090`; verify the guest boot, forwarding, and SSH availability before following the deployment steps.
 
 ## Build and run the Java supervisor
 
